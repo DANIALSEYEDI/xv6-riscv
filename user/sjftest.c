@@ -13,7 +13,7 @@ main(void)
   printf("setsjf(me, 5, -1)   -> %d (expect -1, confidence < 0)\n", setsjf(me, 5, -1));
   printf("setsjf(9999, 5, 50) -> %d (expect -1, no such pid)\n", setsjf(9999, 5, 50));
 
-  struct pinfo info[64];
+  static struct pinfo info[64];
   int n = getprocs(info, 64);
   for(int i = 0; i < n; i++){
     if(info[i].pid == me)

@@ -9,7 +9,7 @@ static char *states[] = {
 static void
 show(int max)
 {
-  struct pinfo info[64];
+  static struct pinfo info[64];
   int n = getprocs(info, max);
 
   printf("getprocs(max=%d) returned %d\n", max, n);

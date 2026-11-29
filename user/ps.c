@@ -45,7 +45,7 @@ padint(int v, int w)
 int
 main(int argc, char *argv[])
 {
-  struct pinfo info[MAXPROCS];
+  static struct pinfo info[MAXPROCS];
   int n = getprocs(info, MAXPROCS);
 
   if(n < 0){
