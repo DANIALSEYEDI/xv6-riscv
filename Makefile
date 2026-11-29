@@ -156,6 +156,7 @@ UPROGS=\
 	$U/_ps\
 	$U/_pstest\
 	$U/_rrtest\
+	$U/_sjftest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

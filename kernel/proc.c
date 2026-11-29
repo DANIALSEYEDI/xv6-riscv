@@ -965,3 +965,26 @@ kgetprocs(uint64 addr, int max)
   kfree(tmp);
   return r < 0 ? -1 : n;
 }
+
+// Set the Time Burst and Confidence (SJF) of process pid.
+// Returns 0 on success, -1 if the arguments are invalid or pid is not found.
+int
+ksetsjf(int pid, int burst, int confidence)
+{
+  struct proc *p;
+
+  if (burst <= 0 || confidence < 0 || confidence > 100)
+    return -1;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED && p->pid == pid) {
+      p->burst = burst;
+      p->confidence = confidence;
+      release(&p->lock);
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;
+}

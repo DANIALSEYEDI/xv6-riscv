@@ -13,6 +13,6 @@
 #define MAXPATH     128               // maximum file path name
 #define USERSTACK   1                 // user stack pages
 #define QUANTUM_RR     5     // round-robin quantum (ticks)
-#define AGING_LIMIT    50   // ticks waiting before promotion
+#define AGING_LIMIT    20   // ticks waiting before promotion
 #define DEFAULT_BURST  2
 #define DEFAULT_CONF   50
