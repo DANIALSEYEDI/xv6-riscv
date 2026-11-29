@@ -40,7 +40,6 @@ rr_tick(struct proc *p)
   p->qticks++;
   if(p->qticks >= QUANTUM_RR){
     p->qticks = 0;
-    printk("RR: pid=%d ran %d ticks\n", p->pid, QUANTUM_RR);
     return 1;
   }
   return 0;
