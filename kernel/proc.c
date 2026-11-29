@@ -576,6 +576,30 @@ pick_fcfs(void)
   return best;
 }
 
+// Aging, called once per tick (by CPU 0, from clockintr).
+// A RUNNABLE process in queue 2 or 3 that has waited AGING_LIMIT ticks
+// is promoted one queue up; its waiting time restarts and its queue-entry
+// time is updated (needed by FCFS).
+// waittime is reset to 0 in run_proc() whenever the process gets the CPU.
+void
+age_procs(void)
+{
+  struct proc *p;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->qlevel > 1) {
+      p->waittime++;
+      if (p->waittime >= AGING_LIMIT) {
+        p->qlevel--;
+        p->qenter = ticks;
+        p->waittime = 0;
+      }
+    }
+    release(&p->lock);
+  }
+}
+
 // Per-CPU process scheduler (MLFQ).
 void
 scheduler(void)
@@ -891,6 +915,9 @@ procdump(void)
     else
       state = "???";
     printk("%d %s %s", p->pid, state, p->name);
+#if defined(MLFQ)
+    printk(" q=%d wait=%d", p->qlevel, p->waittime);
+#endif
     printk("\n");
   }
 }
@@ -917,6 +944,10 @@ kgetprocs(uint64 addr, int max)
       tmp[n].ppid = p->parent ? p->parent->pid : 0;
       tmp[n].state = p->state;
       tmp[n].sz = p->sz;
+      tmp[n].qlevel = p->qlevel;
+      tmp[n].waittime = p->waittime;
+      tmp[n].burst = p->burst;
+      tmp[n].confidence = p->confidence;
       safestrcpy(tmp[n].name, p->name, sizeof(tmp[n].name));
       n++;
     }

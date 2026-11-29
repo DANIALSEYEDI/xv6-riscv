@@ -23,14 +23,13 @@ static void
 padint(int v, int w)
 {
   char buf[16];
-  int i = 0, neg = 0;
+  char tmp[16];
+  int i = 0, t = 0, neg = 0;
 
   if(v < 0){
     neg = 1;
     v = -v;
   }
-  char tmp[16];
-  int t = 0;
   do {
     tmp[t++] = '0' + (v % 10);
     v /= 10;
@@ -54,20 +53,28 @@ main(int argc, char *argv[])
     exit(1);
   }
 
-  pad("PID", 6);
-  pad("PPID", 6);
-  pad("STATE", 11);
-  pad("SIZE", 8);
+  pad("PID", 5);
+  pad("PPID", 5);
+  pad("STATE", 10);
+  pad("SIZE", 7);
+  pad("Q", 3);
+  pad("WAIT", 6);
+  pad("BURST", 6);
+  pad("CONF", 5);
   printf("NAME\n");
 
   for(int i = 0; i < n; i++){
     char *s = "UNKNOWN";
     if(info[i].state >= 0 && info[i].state < 6)
       s = states[info[i].state];
-    padint(info[i].pid, 6);
-    padint(info[i].ppid, 6);
-    pad(s, 11);
-    padint((int)info[i].sz, 8);
+    padint(info[i].pid, 5);
+    padint(info[i].ppid, 5);
+    pad(s, 10);
+    padint((int)info[i].sz, 7);
+    padint(info[i].qlevel, 3);
+    padint(info[i].waittime, 6);
+    padint(info[i].burst, 6);
+    padint(info[i].confidence, 5);
     printf("%s\n", info[i].name);
   }
   exit(0);
