@@ -674,6 +674,8 @@ scheduler(void)
 }
 #elif defined(CFS)
 
+// Per-CPU process scheduler (CFS): run the RUNNABLE process with the
+// smallest vruntime (ties: smaller pid).
 void
 scheduler(void)
 {
@@ -684,20 +686,23 @@ scheduler(void)
 
   c->proc = 0;
   for (;;) {
+    // see the comment in the original xv6 scheduler about intr_on/off.
     intr_on();
+    intr_off();
 
     best = 0;
     min_vruntime = ~0ULL;
 
-    // Find the RUNNABLE process with minimum vruntime.
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
 
+      // vruntime_min is the minimum over RUNNABLE *and* RUNNING processes.
+      if ((p->state == RUNNABLE || p->state == RUNNING) &&
+          p->vruntime < min_vruntime)
+        min_vruntime = p->vruntime;
+
+      // only RUNNABLE processes can be chosen.
       if (p->state == RUNNABLE) {
-
-        if (p->vruntime < min_vruntime)
-          min_vruntime = p->vruntime;
-
         if (best == 0 ||
             p->vruntime < best->vruntime ||
             (p->vruntime == best->vruntime && p->pid < best->pid)) {
@@ -708,30 +713,31 @@ scheduler(void)
       release(&p->lock);
     }
 
-    // Update global minimum virtual runtime.
+    // Update the global minimum virtual runtime (it never goes backwards).
     if (min_vruntime != ~0ULL) {
       acquire(&cfs_lock);
-
       if (min_vruntime > cfs_min_vruntime)
         cfs_min_vruntime = min_vruntime;
-
       release(&cfs_lock);
     }
 
-    // Run the selected process.
     if (best != 0) {
       acquire(&best->lock);
-
       if (best->state == RUNNABLE) {
         best->state = RUNNING;
+        best->qticks = 0;   // new turn, new time slice
         c->proc = best;
-
         swtch(&c->context, &best->context);
+
+        // Don't re-enable interrupts on release.
+        mycpu()->intena = 0;
 
         c->proc = 0;
       }
-
       release(&best->lock);
+    } else {
+      // nothing to run; stop running on this core until an interrupt.
+      asm volatile("wfi");
     }
   }
 }
@@ -943,6 +949,12 @@ kkill(int pid)
       if (p->state == SLEEPING) {
         // Wake process from sleep().
         p->state = RUNNABLE;
+#if defined(CFS)
+        acquire(&cfs_lock);
+        if (p->vruntime < cfs_min_vruntime)
+          p->vruntime = cfs_min_vruntime;
+        release(&cfs_lock);
+#endif
       }
       release(&p->lock);
       return 0;
