@@ -12,6 +12,10 @@ struct proc proc[NPROC];
 
 struct proc *initproc;
 
+#if defined(CFS)
+static uint64 cfs_min_vruntime = 0;
+static struct spinlock cfs_lock;
+#endif
 int nextpid = 1;
 struct spinlock pid_lock;
 
@@ -48,6 +52,25 @@ lcg_rand(void)
   return (x >> 16) % 100;
 }
 
+static const int nice_weights[40] = {
+  88761, 71755, 56483, 46273, 36291,
+  29154, 23254, 18705, 14949, 11916,
+  9548, 7620, 6100, 4904, 3906,
+  3121, 2501, 1991, 1586, 1277,
+  1024, 820, 655, 526, 423,
+  335, 272, 215, 172, 137,
+  110, 87, 70, 56, 45,
+  36, 29, 23, 18, 15
+};
+
+static int
+nice_to_weight(int nice)
+{
+  if (nice < -20 || nice > 19)
+    return -1;
+
+  return nice_weights[nice + 20];
+}
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
 // guard page.
@@ -74,6 +97,9 @@ procinit(void)
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
   initlock(&lcg_lock, "lcg");
+  #if defined(CFS)
+  initlock(&cfs_lock, "cfs");
+  #endif
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -153,6 +179,9 @@ found:
   p->burst = DEFAULT_BURST;
   p->confidence = DEFAULT_CONF;
   p->qticks = 0;
+  p->nice = 0;
+  p->weight = NICE_0_LOAD;
+  p->vruntime = 0;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -308,7 +337,21 @@ kfork(void)
   // all other new processes keep the default queue 3.
   if (p == initproc)
     np->qlevel = 1;
-  
+    #if defined(CFS)
+  // Inherit CFS attributes from parent.
+  np->nice = p->nice;
+  np->weight = p->weight;
+  np->qticks = 0;
+
+  // Child must not start behind the minimum virtual runtime.
+  acquire(&cfs_lock);
+
+  np->vruntime = p->vruntime;
+  if (np->vruntime < cfs_min_vruntime)
+    np->vruntime = cfs_min_vruntime;
+
+  release(&cfs_lock);
+#endif  
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -629,7 +672,69 @@ scheduler(void)
     }
   }
 }
+#elif defined(CFS)
 
+void
+scheduler(void)
+{
+  uint64 min_vruntime;
+  struct proc *p;
+  struct proc *best;
+  struct cpu *c = mycpu();
+
+  c->proc = 0;
+  for (;;) {
+    intr_on();
+
+    best = 0;
+    min_vruntime = ~0ULL;
+
+    // Find the RUNNABLE process with minimum vruntime.
+    for (p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock);
+
+      if (p->state == RUNNABLE) {
+
+        if (p->vruntime < min_vruntime)
+          min_vruntime = p->vruntime;
+
+        if (best == 0 ||
+            p->vruntime < best->vruntime ||
+            (p->vruntime == best->vruntime && p->pid < best->pid)) {
+          best = p;
+        }
+      }
+
+      release(&p->lock);
+    }
+
+    // Update global minimum virtual runtime.
+    if (min_vruntime != ~0ULL) {
+      acquire(&cfs_lock);
+
+      if (min_vruntime > cfs_min_vruntime)
+        cfs_min_vruntime = min_vruntime;
+
+      release(&cfs_lock);
+    }
+
+    // Run the selected process.
+    if (best != 0) {
+      acquire(&best->lock);
+
+      if (best->state == RUNNABLE) {
+        best->state = RUNNING;
+        c->proc = best;
+
+        swtch(&c->context, &best->context);
+
+        c->proc = 0;
+      }
+
+      release(&best->lock);
+    }
+  }
+}
 #else  // default round robin: the original xv6 scheduler
 
 // Per-CPU process scheduler.
@@ -804,8 +909,17 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
-        p->state = RUNNABLE;
-      }
+	  p->state = RUNNABLE;
+
+      #if defined(CFS)
+ 	 acquire(&cfs_lock);
+
+ 	 if (p->vruntime < cfs_min_vruntime)
+   	    p->vruntime = cfs_min_vruntime;
+
+ 	 release(&cfs_lock);
+      #endif
+	}
     }
     release(&p->lock);
   }
@@ -917,6 +1031,9 @@ procdump(void)
     printk("%d %s %s", p->pid, state, p->name);
 #if defined(MLFQ)
     printk(" q=%d wait=%d", p->qlevel, p->waittime);
+#elif defined(CFS)
+    printk(" nice=%d weight=%d vruntime=%ld",
+           p->nice, p->weight, p->vruntime);
 #endif
     printk("\n");
   }
@@ -986,5 +1103,32 @@ ksetsjf(int pid, int burst, int confidence)
     }
     release(&p->lock);
   }
+  return -1;
+}
+int
+ksetnice(int pid, int nice)
+{
+  struct proc *p;
+
+  // Check valid nice range.
+  if (nice < -20 || nice > 19)
+    return -1;
+
+  // Find the process with the given PID.
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+
+    if (p->pid == pid && p->state != UNUSED && p->state != ZOMBIE) {
+      p->nice = nice;
+      p->weight = nice_to_weight(nice);
+
+      release(&p->lock);
+      return 0;
+    }
+
+    release(&p->lock);
+  }
+
+  // Process not found.
   return -1;
 }

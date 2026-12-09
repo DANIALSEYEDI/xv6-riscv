@@ -16,3 +16,6 @@
 #define AGING_LIMIT    800   // ticks waiting before promotion
 #define DEFAULT_BURST  2
 #define DEFAULT_CONF   50
+#define CFS_L          12
+#define CFS_MIN_GRAN   2
+#define NICE_0_LOAD    1024
