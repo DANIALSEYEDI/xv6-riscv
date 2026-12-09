@@ -94,6 +94,9 @@ struct proc {
   int burst;                   // Time Burst (SJF)
   int confidence;              // Confidence 0..100 (SJF)
   int qticks;                  // ticks used in the current RR quantum
+  int nice;          // Process priority (-20 to 19)
+  int weight;        // CFS scheduling weight
+  uint64 vruntime;   // Virtual runtime
 
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
